@@ -129,6 +129,69 @@ def test_js_crc32_known_vector():
     assert out == str(0xCBF43926)
 
 
+def _theme_vars(html):
+    dark = dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})", re.search(r"^:root \{(.*?)^\}", html, re.S | re.M).group(1)))
+    light_block = re.search(r'^:root\[data-theme="light"\] \{(.*?)^\}', html, re.S | re.M).group(1)
+    return dark, {**dark, **dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})", light_block))}
+
+
+def _contrast(a, b):
+    def lum(h):
+        ch = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        ch = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in ch]
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_html_defaults_to_dark_with_visible_toggle_and_ignores_os_preference():
+    html = m.render_html(PS, SEP, True, "arn:test")
+    assert re.search(r'<html[^>]*\bdata-theme="dark"', html)
+    assert 'id="theme-toggle"' in html and "Switch to light mode" in html
+    assert "prefers-color-scheme" not in html  # dark on first load regardless of OS setting
+
+
+@pytest.mark.parametrize("pair", [
+    ("--text", "--bg", 4.5), ("--muted", "--bg", 4.5), ("--text", "--alt", 4.5), ("--muted", "--alt", 4.5),
+    ("--head-text", "--head-bg", 4.5), ("--input-text", "--input-bg", 4.5), ("--muted", "--input-bg", 4.5),
+    ("--muted", "--filter-bg", 4.5), ("--btn-text", "--btn-bg", 4.5),
+    ("--input-border", "--bg", 3.0), ("--input-border", "--filter-bg", 3.0), ("--btn-border", "--bg", 3.0),
+    ("--focus", "--bg", 3.0),
+])
+@pytest.mark.parametrize("theme", [0, 1], ids=["dark", "light"])
+def test_theme_palettes_meet_wcag_contrast(theme, pair):
+    fg, bg, minimum = pair
+    colors = _theme_vars(m.render_html(PS, SEP, True, "arn:test"))[theme]
+    assert _contrast(colors[fg], colors[bg]) >= minimum, (fg, bg)
+
+
+def test_theme_palettes_define_the_same_variables():
+    dark, light = _theme_vars(m.render_html(PS, SEP, True, "arn:test"))
+    assert set(dark) == set(light)
+
+
+@node
+def test_js_theme_helpers_default_dark_and_whitelist_stored_value():
+    out = run_node(
+        """const r=require(process.env.REPORT_JS);
+        const store=v=>({getItem:()=>v});
+        const boom={getItem(){throw new Error('SecurityError')},setItem(){throw new Error('QuotaExceeded')}};
+        const mem={};const ok={getItem:k=>k in mem?mem[k]:null,setItem:(k,v)=>{mem[k]=v}};
+        const saved=[r.saveTheme(ok,'light'),r.loadTheme(ok),r.saveTheme(ok,'<script>'),r.loadTheme(ok)];
+        console.log(JSON.stringify([
+          r.loadTheme(store(null)),r.loadTheme(store('light')),r.loadTheme(store('dark')),
+          r.loadTheme(store('"><img src=x onerror=alert(1)>')),r.loadTheme(store('LIGHT')),
+          r.loadTheme(boom),r.loadTheme(null),r.loadTheme(undefined),
+          r.saveTheme(boom,'light'),r.saveTheme(null,'light'),
+          r.otherTheme('dark'),r.otherTheme('light'),r.otherTheme('junk'),
+          saved,Object.values(mem)]))""")
+    assert json.loads(out) == [
+        "dark", "light", "dark", "dark", "dark", "dark", "dark", "dark",
+        False, False, "light", "dark", "light",
+        [True, "light", True, "dark"], ["dark"],
+    ]
+
+
 ACCOUNT = "123456789012"
 NOW = datetime(2026, 12, 7, 23, 59, 58, tzinfo=timezone.utc)
 STEM_RE = r"ps_group_map_123456789012_20261207T235958Z_[0-9a-f]{6}"

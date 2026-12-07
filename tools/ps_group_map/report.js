@@ -173,7 +173,25 @@
     ]);
   }
 
-  var api = { filterRows: filterRows, sortRows: sortRows, toCsv: toCsv, buildXlsx: buildXlsx, crc32: crc32 };
+  var THEME_KEY = "ps_group_map.theme";
+
+  // Anything other than the literal "light" resolves to dark, so stored values never reach the DOM unchecked.
+  function normalizeTheme(value) { return value === "light" ? "light" : "dark"; }
+
+  function loadTheme(storage) {
+    try { return normalizeTheme(storage.getItem(THEME_KEY)); } catch (e) { return "dark"; }
+  }
+
+  function saveTheme(storage, theme) {
+    try { storage.setItem(THEME_KEY, normalizeTheme(theme)); return true; } catch (e) { return false; }
+  }
+
+  function otherTheme(theme) { return normalizeTheme(theme) === "dark" ? "light" : "dark"; }
+
+  var api = {
+    filterRows: filterRows, sortRows: sortRows, toCsv: toCsv, buildXlsx: buildXlsx, crc32: crc32,
+    normalizeTheme: normalizeTheme, loadTheme: loadTheme, saveTheme: saveTheme, otherTheme: otherTheme,
+  };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -189,6 +207,21 @@
     var thead = $("head-row");
     var filterRow = $("filter-row");
     var tbody = $("body");
+    var storage = null;
+    try { storage = root.localStorage; } catch (e) { /* storage blocked: theme just won't persist */ }
+    var theme = loadTheme(storage);
+    var themeBtn = $("theme-toggle");
+
+    function applyTheme() {
+      document.documentElement.setAttribute("data-theme", theme);
+      themeBtn.textContent = "Switch to " + otherTheme(theme) + " mode";
+    }
+    themeBtn.addEventListener("click", function () {
+      theme = otherTheme(theme);
+      saveTheme(storage, theme);
+      applyTheme();
+    });
+    applyTheme();
 
     $("meta").textContent = data.meta.instance + " \u00b7 " + data.rows.length + " permission sets \u00b7 generated " + data.meta.generated;
 
