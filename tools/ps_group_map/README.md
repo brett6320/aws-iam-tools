@@ -21,13 +21,36 @@ A single offline file (inline CSS/JS, no CDN or network calls; a Content-Securit
 
 The page embeds the report data (group and permission set names), so treat it like the report itself.
 
+## Output layout
+
+Each run writes into a date/account tree under `--output-dir` (default `./output`) and **never overwrites** an existing file:
+
+```text
+<output-dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account-id>_<YYYYMMDDTHHMMSSZ>_<random>.xlsx
+<output-dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account-id>_<YYYYMMDDTHHMMSSZ>_<random>.html
+```
+
+| Part | Meaning |
+|---|---|
+| `<YYYY-MM-DD>` | UTC date of the run |
+| `<account>` | 12-digit ID of the AWS account the credentials run in (from `sts:GetCallerIdentity`, which needs no IAM permission). One folder per run, not per assignment-target account. With `--account-alias NAME` it becomes `<account-id>-<alias>`; an alias that is not a valid AWS alias (3-63 chars of `a-z`, `0-9`, `-`, no leading/trailing `-`) is ignored with a warning, so it cannot add path separators |
+| `<YYYYMMDDTHHMMSSZ>` | UTC start time of the run |
+| `<random>` | 6 hex characters, so two runs in the same second still get different names |
+
+The `.xlsx` and `.html` from one run share the same stem. Files are created exclusively (`open(..., "x")`), so an existing file is never clobbered. The paths written are printed to stderr at the end of the run (even with `-q`), so `--json > map.json` still gets clean JSON on stdout. With `--no-xlsx --no-html` (JSON only) nothing is written and no folders are created.
+
+The alias is not looked up automatically: that would need `iam:ListAccountAliases`, which this tool does not request. Pass it with `--account-alias` or `PSMAP_ACCOUNT_ALIAS` if you want it in the folder name.
+
+The reports contain group and permission set names; `output/` is git-ignored.
+
 ## Usage
 
 ```bash
 python ps_group_map.py --profile mgmt --region us-east-1
-# -> ps_group_map.xlsx, ps_group_map.html
+# -> output/2026-12-07/123456789012/ps_group_map_123456789012_20261207T143015Z_a1b2c3.xlsx (+ .html)
 
-python ps_group_map.py -o reports/idc-2026-12 --assigned-only
+python ps_group_map.py --output-dir reports --account-alias corp-mgmt --assigned-only
+# -> reports/2026-12-07/123456789012-corp-mgmt/ps_group_map_123456789012_..._....xlsx (+ .html)
 python ps_group_map.py --no-html --separator ","
 python ps_group_map.py --json -q > map.json   # also writes xlsx/html
 ```
@@ -39,7 +62,9 @@ python ps_group_map.py --json -q > map.json   # also writes xlsx/html
 | `--profile NAME` | AWS profile (overrides `AWS_PROFILE`) |
 | `--region REGION` | Identity Center **home** region (overrides `AWS_REGION`) |
 | `--instance-arn ARN` | IdC instance; auto-detected when only one exists |
-| `-o` / `--output PREFIX` | Output prefix; writes `PREFIX.xlsx` and `PREFIX.html` (default `ps_group_map`) |
+| `--output-dir DIR` | Base output directory (default `./output`); see [Output layout](#output-layout) |
+| `--account-alias NAME` | Append `-NAME` to the account folder (ignored if not filesystem-safe) |
+| `-o` / `--output DIR` | **Deprecated** alias for `--output-dir` (it used to be a file-name prefix; now it names a directory and logs a warning) |
 | `--no-xlsx` / `--no-html` | Skip a format |
 | `--separator SEP` | Group separator in column A (default `", "`) |
 | `--no-header` | Omit header row |
@@ -68,7 +93,9 @@ pip install -r requirements.txt
 | `AWS_PROFILE` | (default chain) | AWS profile name |
 | `AWS_REGION` | `us-east-1` | Identity Center home region |
 | `IDC_INSTANCE_ARN` | auto | Instance ARN if more than one |
-| `PSMAP_OUTPUT` | `ps_group_map` | Output path prefix |
+| `PSMAP_OUTPUT_DIR` | `./output` | Base output directory |
+| `PSMAP_ACCOUNT_ALIAS` | (none) | Account alias appended to the account folder |
+| `PSMAP_OUTPUT` | (none) | Deprecated alias for `PSMAP_OUTPUT_DIR` (now a directory, not a prefix) |
 | `PSMAP_SEPARATOR` | `", "` | Group separator |
 
 ## Platform Notes

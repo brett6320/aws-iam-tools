@@ -7,6 +7,9 @@ Output: Excel (.xlsx) and a self-contained HTML page (filter, sort, CSV/XLSX exp
     C  PermissionSetName
     D  PermissionSetId      the ps-xxxxxxxxxxxxxxxx suffix of the permission set ARN
 
+Files are written to <output-dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account-id>_<YYYYMMDDTHHMMSSZ>_<random>.<ext>
+(UTC date, account the credentials run in) and are never overwritten.
+
 Read-only: makes no changes, so there is no --execute flag.
 """
 from __future__ import annotations
@@ -15,6 +18,8 @@ import argparse
 import json
 import logging
 import os
+import re
+import secrets
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -45,6 +50,9 @@ log = logging.getLogger("ps_group_map")
 
 HERE = Path(__file__).resolve().parent
 HEADER = ["Groups", "", "PermissionSetName", "PermissionSetId"]
+DEFAULT_OUTPUT_DIR = "./output"
+ACCOUNT_ID_RE = re.compile(r"\d{12}")
+ACCOUNT_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")  # AWS account alias: 3-63 chars, lowercase, digits, hyphen
 
 
 @dataclass
@@ -66,6 +74,38 @@ def get_session(profile: str | None, region: str) -> boto3.Session:
 def get_client(service: str, session: boto3.Session):
     config = Config(retries={"max_attempts": 10, "mode": "adaptive"})
     return session.client(service, config=config)
+
+
+def get_account_id(session: boto3.Session) -> str:
+    """Account the credentials belong to (sts:GetCallerIdentity needs no IAM permission)."""
+    account = get_client("sts", session).get_caller_identity()["Account"]
+    if not ACCOUNT_ID_RE.fullmatch(account):
+        raise SystemExit(f"Unexpected account ID from STS: {account!r}")
+    return account
+
+
+def account_folder(account_id: str, alias: str | None) -> str:
+    """12-digit account ID, with '-<alias>' appended only when the alias is filesystem-safe."""
+    if alias:
+        if ACCOUNT_ALIAS_RE.fullmatch(alias):
+            return f"{account_id}-{alias}"
+        log.warning("Ignoring account alias %r: not a valid AWS alias (3-63 chars of a-z, 0-9, '-')", alias)
+    return account_id
+
+
+def output_paths(
+    output_dir: str, account_id: str, alias: str | None, now: datetime, extensions: list[str]
+) -> dict[str, Path]:
+    """<output_dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account_id>_<YYYYMMDDTHHMMSSZ>_<random>.<ext>
+
+    `now` must be UTC. One stem is shared by all extensions and none of the paths exists yet.
+    """
+    folder = Path(output_dir) / now.strftime("%Y-%m-%d") / account_folder(account_id, alias)
+    while True:
+        stem = f"ps_group_map_{account_id}_{now.strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(3)}"
+        paths = {ext: folder / f"{stem}.{ext}" for ext in extensions}
+        if not any(p.exists() for p in paths.values()):
+            return paths
 
 
 def resolve_instance(sso, instance_arn: str | None) -> tuple[str, str]:
@@ -178,7 +218,7 @@ def build_rows(session: boto3.Session, instance_arn: str | None) -> tuple[str, l
     return instance_arn, rows
 
 
-def write_xlsx(path: str, rows: list[PermissionSetRow], sep: str, header: bool) -> None:
+def write_xlsx(path: str | Path, rows: list[PermissionSetRow], sep: str, header: bool) -> None:
     wb = Workbook()
     ws = wb.active
     ws.title = "PermissionSets"
@@ -204,8 +244,8 @@ def write_xlsx(path: str, rows: list[PermissionSetRow], sep: str, header: bool) 
     if header and rows:
         ws.auto_filter.ref = f"A1:D{len(rows) + 1}"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    wb.save(path)
-    log.info("Wrote %s", path)
+    with open(path, "xb") as f:  # exclusive create: never overwrite an existing file
+        wb.save(f)
 
 
 def _embed_json(obj) -> str:
@@ -230,11 +270,10 @@ def render_html(rows: list[PermissionSetRow], sep: str, header: bool, instance_l
     return template.replace("/*REPORT_JS*/", script, 1).replace("/*REPORT_DATA*/null", _embed_json(data), 1)
 
 
-def write_html(path: str, rows: list[PermissionSetRow], sep: str, header: bool, instance_label: str) -> None:
+def write_html(path: str | Path, rows: list[PermissionSetRow], sep: str, header: bool, instance_label: str) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "x", encoding="utf-8") as f:  # exclusive create: never overwrite an existing file
         f.write(render_html(rows, sep, header, instance_label))
-    log.info("Wrote %s", path)
 
 
 def main() -> None:
@@ -252,10 +291,26 @@ def main() -> None:
     )
     parser.add_argument("--instance-arn", default=os.getenv("IDC_INSTANCE_ARN"), help="IdC instance ARN (auto if one)")
     parser.add_argument(
+        "--output-dir",
+        default=os.getenv("PSMAP_OUTPUT_DIR") or DEFAULT_OUTPUT_DIR,
+        help=(
+            "Base output directory (default: %(default)s). Files go to "
+            "<output-dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account-id>_<YYYYMMDDTHHMMSSZ>_<random>.xlsx|.html "
+            "(UTC date; <account> is the 12-digit account ID, plus -<alias> if --account-alias is given). "
+            "Files are never overwritten."
+        ),
+    )
+    parser.add_argument(
         "-o",
         "--output",
-        default=os.getenv("PSMAP_OUTPUT") or "ps_group_map",
-        help="Output path prefix; writes <prefix>.xlsx and <prefix>.html (default: ps_group_map)",
+        default=os.getenv("PSMAP_OUTPUT") or None,
+        help="Deprecated alias for --output-dir (was a file-name prefix; now a directory)",
+    )
+    parser.add_argument(
+        "--account-alias",
+        default=os.getenv("PSMAP_ACCOUNT_ALIAS") or None,
+        help="Account alias to append to the account folder name (<id>-<alias>); ignored with a warning if not "
+        "filesystem-safe. Not looked up automatically: that would need iam:ListAccountAliases.",
     )
     parser.add_argument("--no-xlsx", action="store_true", help="Skip Excel output")
     parser.add_argument("--no-html", action="store_true", help="Skip HTML output")
@@ -277,9 +332,19 @@ def main() -> None:
     if args.no_xlsx and args.no_html and not args.json:
         parser.error("--no-xlsx and --no-html together leave nothing to output (add --json)")
 
+    output_dir = args.output_dir
+    if args.output:
+        log.warning("-o/--output is deprecated and now names a directory; use --output-dir")
+        output_dir = args.output
+    run_time = datetime.now(timezone.utc)
+    extensions = [ext for ext, skip in (("xlsx", args.no_xlsx), ("html", args.no_html)) if not skip]
+
     log.debug("Using profile=%s region=%s", args.profile or "default", args.region)
     try:
         session = get_session(args.profile or None, args.region)
+        paths = {}
+        if extensions:
+            paths = output_paths(output_dir, get_account_id(session), args.account_alias, run_time, extensions)
         instance_arn, rows = build_rows(session, args.instance_arn)
     except ClientError as e:
         log.error("AWS error %s: %s", e.response["Error"]["Code"], e.response["Error"]["Message"])
@@ -293,10 +358,10 @@ def main() -> None:
         rows = [r for r in rows if r.groups]
 
     header = not args.no_header
-    if not args.no_xlsx:
-        write_xlsx(f"{args.output}.xlsx", rows, args.separator, header)
-    if not args.no_html:
-        write_html(f"{args.output}.html", rows, args.separator, header, instance_arn)
+    if "xlsx" in paths:
+        write_xlsx(paths["xlsx"], rows, args.separator, header)
+    if "html" in paths:
+        write_html(paths["html"], rows, args.separator, header, instance_arn)
     if args.json:
         json.dump([asdict(r) for r in rows], sys.stdout, indent=2)
         sys.stdout.write("\n")
@@ -305,6 +370,9 @@ def main() -> None:
     if incomplete:
         log.warning("Groups may be incomplete (access denied) for: %s", ", ".join(incomplete))
     log.info("%d permission sets mapped", len(rows))
+    # stderr, not stdout, so `--json > map.json` stays clean; printed even with -q.
+    for path in paths.values():
+        print(f"Wrote {path}", file=sys.stderr)
 
 
 if __name__ == "__main__":
