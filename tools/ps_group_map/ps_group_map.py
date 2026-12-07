@@ -263,6 +263,7 @@ def render_html(rows: list[PermissionSetRow], sep: str, header: bool, instance_l
     data = {
         "header": HEADER,
         "rows": [r.row(sep) for r in rows],
+        "sep": sep,  # display-only: the page wraps column A between groups
         "exportHeader": header,  # column labels stay visible for sort/filter; --no-header only drops them from exports
         "meta": {"instance": instance_label, "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")},
     }

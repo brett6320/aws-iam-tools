@@ -192,6 +192,24 @@ def test_js_theme_helpers_default_dark_and_whitelist_stored_value():
     ]
 
 
+def test_html_caps_column_a_with_fixed_layout_and_keeps_exported_values_unchanged():
+    html = m.render_html(PS, SEP, True, "arn:test")
+    assert re.search(r"table-layout:\s*fixed", html)
+    assert len(re.findall(r"<col class=", html)) == 4
+    data = extract_data(html)
+    assert data["sep"] == SEP
+    assert data["rows"] == ROWS  # A stays the joined string, B blank, C name, D id
+
+
+@node
+def test_js_split_groups_is_display_only_and_safe_for_odd_separators():
+    out = run_node(
+        """const r=require(process.env.REPORT_JS);
+        console.log(JSON.stringify([r.splitGroups('A, B, C',', '),r.splitGroups('',', '),r.splitGroups('A, B',''),
+          r.splitGroups('A, B',undefined),r.splitGroups('A;B',';'),r.splitGroups('Domain Admins, Ops',', ')]))""")
+    assert json.loads(out) == [["A", "B", "C"], [""], ["A, B"], ["A, B"], ["A", "B"], ["Domain Admins", "Ops"]]
+
+
 ACCOUNT = "123456789012"
 NOW = datetime(2026, 12, 7, 23, 59, 58, tzinfo=timezone.utc)
 STEM_RE = r"ps_group_map_123456789012_20261207T235958Z_[0-9a-f]{6}"
