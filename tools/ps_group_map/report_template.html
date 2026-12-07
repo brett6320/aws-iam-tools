@@ -1,24 +1,52 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Identity Center: Permission Sets &rarr; Groups</title>
 <style>
-body { font: 14px/1.4 system-ui, sans-serif; margin: 1.5rem; color: #1b1f24; }
+:root {
+  color-scheme: dark;
+  --bg: #0d1117; --text: #e6edf3; --muted: #9da7b3;
+  --border: #30363d; --alt: #161b22; --filter-bg: #161b22;
+  --head-bg: #1f4e78; --head-text: #ffffff;
+  --input-bg: #0d1117; --input-text: #e6edf3; --input-border: #6e7681;
+  --btn-bg: #21262d; --btn-text: #e6edf3; --btn-border: #6e7681;
+  --focus: #58a6ff;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff; --text: #1b1f24; --muted: #57606a;
+  --border: #d0d7de; --alt: #f6f8fa; --filter-bg: #f6f8fa;
+  --head-bg: #1f4e78; --head-text: #ffffff;
+  --input-bg: #ffffff; --input-text: #1b1f24; --input-border: #6e7781;
+  --btn-bg: #f6f8fa; --btn-text: #1b1f24; --btn-border: #6e7781;
+  --focus: #0969da;
+}
+body { font: 14px/1.4 system-ui, sans-serif; margin: 1.5rem; background: var(--bg); color: var(--text); }
 h1 { font-size: 1.2rem; margin: 0 0 .25rem; }
-#meta, #count { color: #57606a; font-size: .85rem; }
+#meta, #count { color: var(--muted); font-size: .85rem; }
 .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem 0; }
+input { background: var(--input-bg); color: var(--input-text); border: 1px solid var(--input-border); border-radius: 3px; }
+input::placeholder { color: var(--muted); opacity: 1; }
 .bar input { padding: .35rem .5rem; min-width: 18rem; }
+.bar button { background: var(--btn-bg); color: var(--btn-text); border: 1px solid var(--btn-border); border-radius: 3px; }
 button { padding: .35rem .75rem; cursor: pointer; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #d0d7de; padding: .3rem .5rem; text-align: left; vertical-align: top; word-break: break-word; }
-thead tr:first-child th { background: #1f4e78; color: #fff; position: sticky; top: 0; }
+#theme-toggle { margin-left: auto; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+col.c-groups { width: 42%; }
+col.c-blank { width: 5rem; }
+col.c-id { width: 14rem; }
+.grp { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+th, td { border: 1px solid var(--border); padding: .3rem .5rem; text-align: left; vertical-align: top; word-break: break-word; }
+thead tr:first-child th { background: var(--head-bg); color: var(--head-text); position: sticky; top: 0; }
 thead th button { all: unset; cursor: pointer; font-weight: 600; width: 100%; display: block; }
-thead tr:nth-child(2) th { background: #f6f8fa; padding: .2rem; }
+thead th button:focus-visible { outline: 2px solid var(--head-text); outline-offset: 2px; }
+thead tr:nth-child(2) th { background: var(--filter-bg); padding: .2rem; }
 thead tr:nth-child(2) input { width: 100%; box-sizing: border-box; padding: .25rem; }
-tbody tr:nth-child(even) { background: #f6f8fa; }
+tbody tr:nth-child(even) { background: var(--alt); }
 </style>
 </head>
 <body>
@@ -30,8 +58,10 @@ tbody tr:nth-child(even) { background: #f6f8fa; }
   <button id="export-csv" type="button">Export CSV (current view)</button>
   <button id="export-xlsx" type="button">Export XLSX (current view)</button>
   <span id="count"></span>
+  <button id="theme-toggle" type="button">Switch to light mode</button>
 </div>
 <table>
+  <colgroup><col class="c-groups"><col class="c-blank"><col class="c-name"><col class="c-id"></colgroup>
   <thead><tr id="head-row"></tr><tr id="filter-row"></tr></thead>
   <tbody id="body"></tbody>
 </table>

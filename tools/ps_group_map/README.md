@@ -17,6 +17,7 @@ A single offline file (inline CSS/JS, no CDN or network calls; a Content-Securit
 - **Filter**: a box for all columns plus one per column (case-insensitive substring); `Clear filters` resets.
 - **Sort**: click any column label to cycle ascending, descending, original order (numeric-aware, stable).
 - **Export**: `Export CSV` and `Export XLSX` save the *current* filtered and sorted view, built in the browser with no server or library. Exported CSV cells that start with `= + - @`, a tab or a carriage return get a leading `'` so spreadsheets do not run them as formulas.
+- **Theme**: dark by default on first load (the OS setting is ignored); the `Switch to light mode` button toggles it and the choice is remembered in `localStorage` (if the browser blocks storage, the toggle still works but does not persist).
 - Column B is shown as `(blank)`. Column labels stay visible even with `--no-header` (needed for sort/filter); that flag only drops the header row from the Excel file and from the page's CSV/XLSX exports.
 
 The page embeds the report data (group and permission set names), so treat it like the report itself.
