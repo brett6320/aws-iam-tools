@@ -122,7 +122,7 @@
     var NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     var RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     var width = 4;
-    var ncols = 4;
+    var ncols = rows.reduce(function (n, r) { return Math.max(n, r.length); }, header ? header.length : 0) || 1;
     var widths = [];
     for (var c = 0; c < ncols; c++) {
       var max = 0;
@@ -154,7 +154,7 @@
       "</sheetView></sheetViews><cols>" +
       widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("") +
       "</cols><sheetData>" + sheetRows.join("") + "</sheetData>" +
-      (header ? '<autoFilter ref="A1:D' + last + '"/>' : "") + "</worksheet>";
+      (header ? '<autoFilter ref="A1:' + colLetter(ncols - 1) + last + '"/>' : "") + "</worksheet>";
     var styles =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="' + NS + '">' +
       '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
@@ -209,7 +209,7 @@
   function init() {
     var data = root.REPORT_DATA;
     var $ = function (id) { return document.getElementById(id); };
-    var labels = data.header.map(function (h) { return h || "(blank)"; });
+    var labels = data.header;
     var state = { sortCol: null, sortDir: null, global: "", cols: data.header.map(function () { return ""; }) };
     var thead = $("head-row");
     var filterRow = $("filter-row");

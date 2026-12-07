@@ -3,9 +3,8 @@
 
 Output: Excel (.xlsx) and a self-contained HTML page (filter, sort, CSV/XLSX export), same columns in each:
     A  Groups               comma-separated group display names
-    B  (blank)
-    C  PermissionSetName
-    D  PermissionSetId      the ps-xxxxxxxxxxxxxxxx suffix of the permission set ARN
+    B  PermissionSetName
+    C  PermissionSetId      the ps-xxxxxxxxxxxxxxxx suffix of the permission set ARN
 
 Files are written to <output-dir>/<YYYY-MM-DD>/<account>/ps_group_map_<account-id>_<YYYYMMDDTHHMMSSZ>_<random>.<ext>
 (UTC date, account the credentials run in) and are never overwritten.
@@ -49,7 +48,7 @@ logging.basicConfig(
 log = logging.getLogger("ps_group_map")
 
 HERE = Path(__file__).resolve().parent
-HEADER = ["Groups", "", "PermissionSetName", "PermissionSetId"]
+HEADER = ["Groups", "PermissionSetName", "PermissionSetId"]
 DEFAULT_OUTPUT_DIR = "./output"
 ACCOUNT_ID_RE = re.compile(r"\d{12}")
 ACCOUNT_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")  # AWS account alias: 3-63 chars, lowercase, digits, hyphen
@@ -64,7 +63,7 @@ class PermissionSetRow:
     incomplete: bool = False  # True if some accounts could not be read (access denied)
 
     def row(self, sep: str) -> list[str]:
-        return [sep.join(self.groups), "", self.permission_set_name, self.permission_set_id]
+        return [sep.join(self.groups), self.permission_set_name, self.permission_set_id]
 
 
 def get_session(profile: str | None, region: str) -> boto3.Session:
@@ -238,11 +237,10 @@ def write_xlsx(path: str | Path, rows: list[PermissionSetRow], sep: str, header:
     for cell in ws["A"]:
         cell.alignment = Alignment(wrap_text=True, vertical="top")
     ws.column_dimensions["A"].width = 60
-    ws.column_dimensions["B"].width = 4
-    ws.column_dimensions["C"].width = max([len(r.permission_set_name) for r in rows] + [20]) + 2
-    ws.column_dimensions["D"].width = 22
+    ws.column_dimensions["B"].width = max([len(r.permission_set_name) for r in rows] + [20]) + 2
+    ws.column_dimensions["C"].width = 22
     if header and rows:
-        ws.auto_filter.ref = f"A1:D{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:C{len(rows) + 1}"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "xb") as f:  # exclusive create: never overwrite an existing file
         wb.save(f)
@@ -284,7 +282,7 @@ def main() -> None:
         del os.environ["AWS_PROFILE"]
 
     parser = argparse.ArgumentParser(
-        description="Map IAM Identity Center permission sets to assigned groups (xlsx/html: Groups, blank, PS name, PS id)."
+        description="Map IAM Identity Center permission sets to assigned groups (xlsx/html: Groups, PS name, PS id)."
     )
     parser.add_argument("--profile", default=os.getenv("AWS_PROFILE"), help="AWS profile name")
     parser.add_argument(

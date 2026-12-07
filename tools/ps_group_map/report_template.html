@@ -37,7 +37,6 @@ button { padding: .35rem .75rem; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 col.c-groups { width: 42%; }
-col.c-blank { width: 5rem; }
 col.c-id { width: 14rem; }
 .grp { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 th, td { border: 1px solid var(--border); padding: .3rem .5rem; text-align: left; vertical-align: top; word-break: break-word; }
@@ -61,7 +60,7 @@ tbody tr:nth-child(even) { background: var(--alt); }
   <button id="theme-toggle" type="button">Switch to light mode</button>
 </div>
 <table>
-  <colgroup><col class="c-groups"><col class="c-blank"><col class="c-name"><col class="c-id"></colgroup>
+  <colgroup><col class="c-groups"><col class="c-name"><col class="c-id"></colgroup>
   <thead><tr id="head-row"></tr><tr id="filter-row"></tr></thead>
   <tbody id="body"></tbody>
 </table>

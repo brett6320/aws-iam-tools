@@ -62,7 +62,7 @@ def test_rows_and_outputs(tmp_path, monkeypatch):
     assert admin.groups == ["Admins", "devs"]  # deduped across accounts, case-insensitive sort
     assert admin.permission_set_id == ps_admin.rsplit("/", 1)[-1]
     assert admin.permission_set_id.startswith("ps-")
-    assert admin.row(", ") == ["Admins, devs", "", "AdministratorAccess", admin.permission_set_id]
+    assert admin.row(", ") == ["Admins, devs", "AdministratorAccess", admin.permission_set_id]
     assert rows[1].groups == []
 
     x = tmp_path / "out.xlsx"
@@ -71,6 +71,7 @@ def test_rows_and_outputs(tmp_path, monkeypatch):
     m.write_html(str(h), rows, ", ", True, "arn:test")
 
     ws = load_workbook(x).active
-    assert [c.value for c in ws[1]] == ["Groups", None, "PermissionSetName", "PermissionSetId"]
-    assert [c.value for c in ws[2]] == ["Admins, devs", None, "AdministratorAccess", admin.permission_set_id]
+    assert [c.value for c in ws[1]] == ["Groups", "PermissionSetName", "PermissionSetId"]
+    assert [c.value for c in ws[2]] == ["Admins, devs", "AdministratorAccess", admin.permission_set_id]
+    assert ws.max_column == 3
     assert "AdministratorAccess" in h.read_text()
