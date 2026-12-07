@@ -6,7 +6,7 @@ Correlates IAM Identity Center (SSO) permission sets with the groups assigned to
 |---|---|---|---|
 | Groups (comma-separated display names) | *(blank)* | Permission set name | Permission set ID (`ps-…`) |
 
-One row per permission set. Groups are deduplicated across accounts and sorted. Permission sets with no group assignments get an empty column A (use `--assigned-only` to drop them). User (non-group) assignments are ignored.
+One row per permission set. Groups are deduplicated across accounts and sorted. Permission sets with no group assignments get an empty column A (use `--assigned-only` to drop them). User (non-group) assignments are ignored: users assigned directly to a permission set are not listed, so column A can under-state who holds it.
 
 Read-only — makes no changes, so there is no `--execute` flag.
 
@@ -16,7 +16,7 @@ A single offline file (inline CSS/JS, no CDN or network calls; a Content-Securit
 
 - **Filter**: a box for all columns plus one per column (case-insensitive substring); `Clear filters` resets.
 - **Sort**: click any column label to cycle ascending, descending, original order (numeric-aware, stable).
-- **Export**: `Export CSV` and `Export XLSX` save the *current* filtered and sorted view, built in the browser with no server or library. Exported CSV cells that start with `= + - @` get a leading `'` so spreadsheets do not run them as formulas.
+- **Export**: `Export CSV` and `Export XLSX` save the *current* filtered and sorted view, built in the browser with no server or library. Exported CSV cells that start with `= + - @`, a tab or a carriage return get a leading `'` so spreadsheets do not run them as formulas.
 - Column B is shown as `(blank)`. Column labels stay visible even with `--no-header` (needed for sort/filter); that flag only drops the header row from the Excel file and from the page's CSV/XLSX exports.
 
 The page embeds the report data (group and permission set names), so treat it like the report itself.
@@ -37,11 +37,11 @@ Each run writes into a date/account tree under `--output-dir` (default `./output
 | `<YYYYMMDDTHHMMSSZ>` | UTC start time of the run |
 | `<random>` | 6 hex characters, so two runs in the same second still get different names |
 
-The `.xlsx` and `.html` from one run share the same stem. Files are created exclusively (`open(..., "x")`), so an existing file is never clobbered. The paths written are printed to stderr at the end of the run (even with `-q`), so `--json > map.json` still gets clean JSON on stdout. With `--no-xlsx --no-html` (JSON only) nothing is written and no folders are created.
+The `.xlsx` and `.html` from one run share the same stem. Files are created in exclusive-create mode, so an existing file is never clobbered. The paths written are printed to stderr at the end of the run (even with `-q`), so `--json > map.json` still gets clean JSON on stdout. With `--no-xlsx --no-html --json` (JSON only) nothing is written and no folders are created. `--no-xlsx --no-html` without `--json` is rejected.
 
 The alias is not looked up automatically: that would need `iam:ListAccountAliases`, which this tool does not request. Pass it with `--account-alias` or `PSMAP_ACCOUNT_ALIAS` if you want it in the folder name.
 
-The reports contain group and permission set names; `output/` is git-ignored.
+The reports contain group and permission set names. `.gitignore` excludes `output/`, `*.xlsx`, `*.csv` and `ps_group_map*.html`, so files from the default run and from `--output-dir reports` are ignored. A report renamed to anything else is not; do not commit it.
 
 ## Usage
 
@@ -75,14 +75,20 @@ python ps_group_map.py --json -q > map.json   # also writes xlsx/html
 
 ## Requirements
 
-- Python 3.11+ (`truststore` needs ≥3.10)
-- Credentials for the Identity Center management or delegated-admin account (delegated admins may be denied on management-account assignments; affected permission sets are logged and flagged `incomplete` in `--json`)
+- Python 3.11+. Unverified on 3.14: `truststore.inject_into_ssl()` raised `RecursionError` in testing. Use 3.11-3.13 if you see it.
+- Credentials for the Identity Center management or delegated-admin account (delegated admins may be denied on management-account assignments). Affected permission sets are logged as warnings on stderr and flagged `incomplete` in `--json`. The xlsx and HTML do not mark them, so check stderr before relying on column A.
+
+### Credentials
+
+Use an SSO profile: `aws sso login --profile NAME`, then `--profile NAME`. Do not put access keys in `.env`; it holds settings only.
 
 ## Installation
 
 ```bash
 pip install -r requirements.txt
 ```
+
+Keep `ps_group_map.py`, `report.js` and `report_template.html` in the same directory. The script reads the other two at runtime.
 
 ## Configuration
 
