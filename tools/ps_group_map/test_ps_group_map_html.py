@@ -52,10 +52,13 @@ def test_html_data_cannot_break_out_of_script_tag():
     assert "</script><b>" not in m.render_html(PS, SEP, True, "arn:test")
 
 
-def test_html_keeps_column_b_and_no_header_only_affects_exports():
-    data = extract_data(m.render_html(PS, SEP, False, "arn:test"))
-    assert data["header"][1] == "" and data["exportHeader"] is False
-    assert all(r[1] == "" for r in data["rows"])
+def test_html_has_three_columns_no_blank_and_no_header_only_affects_exports():
+    html = m.render_html(PS, SEP, False, "arn:test")
+    data = extract_data(html)
+    assert data["header"] == ["Groups", "PermissionSetName", "PermissionSetId"] and data["exportHeader"] is False
+    assert all(h for h in data["header"])
+    assert all(len(r) == 3 for r in data["rows"])
+    assert "(blank)" not in html and "c-blank" not in html
 
 
 @node
@@ -64,9 +67,9 @@ def test_js_filter_global_and_per_column():
         """const r=require(process.env.REPORT_JS);const rows=JSON.parse(process.argv[1]);
         console.log(JSON.stringify([
           r.filterRows(rows,'zeta',[]).length,
-          r.filterRows(rows,'',['','','readonly2','']).map(x=>x[2]),
-          r.filterRows(rows,'ZETA',['','','ReadOnly1','']).map(x=>x[2]),
-          r.filterRows(rows,'',['','','','']).length,
+          r.filterRows(rows,'',['','readonly2','']).map(x=>x[1]),
+          r.filterRows(rows,'ZETA',['','ReadOnly1','']).map(x=>x[1]),
+          r.filterRows(rows,'',['','','']).length,
           r.filterRows(rows,'nomatch',[]).length]))""",
         json.dumps(ROWS))
     assert json.loads(out) == [2, ["ReadOnly2"], ["ReadOnly10"], 5, 0]
@@ -76,29 +79,28 @@ def test_js_filter_global_and_per_column():
 def test_js_sort_all_columns_natural_stable_and_reversible():
     out = run_node(
         """const r=require(process.env.REPORT_JS);const rows=JSON.parse(process.argv[1]);
-        const names=(c,d)=>r.sortRows(rows,c,d).map(x=>x[2]);
-        console.log(JSON.stringify([names(2,'asc'),names(2,'desc'),names(0,'asc'),names(3,'desc'),names(null,null),names(1,'asc')]))""",
+        const names=(c,d)=>r.sortRows(rows,c,d).map(x=>x[1]);
+        console.log(JSON.stringify([names(1,'asc'),names(1,'desc'),names(0,'asc'),names(2,'desc'),names(null,null)]))""",
         json.dumps(ROWS))
-    asc, desc, by_group, by_id_desc, original, by_blank = json.loads(out)
+    asc, desc, by_group, by_id_desc, original = json.loads(out)
     assert asc.index("ReadOnly2") < asc.index("ReadOnly10")  # numeric-aware
     assert desc == asc[::-1]
     assert by_group[0] == "Orphan"  # empty group list sorts first
     assert by_id_desc[0] == "ReadOnly2"
-    assert original == [r[2] for r in ROWS]
-    assert by_blank == original  # blank column B sort is stable
+    assert original == [r[1] for r in ROWS]
 
 
 @node
 def test_js_csv_export_quotes_commas_and_defuses_formulas():
     out = run_node(
         """const r=require(process.env.REPORT_JS);
-        process.stdout.write(r.toCsv(['Groups','','PermissionSetName','PermissionSetId'],JSON.parse(process.argv[1])))""",
+        process.stdout.write(r.toCsv(['Groups','PermissionSetName','PermissionSetId'],JSON.parse(process.argv[1])))""",
         json.dumps(ROWS))
     parsed = list(csv.reader(io.StringIO(out)))
     assert parsed[0] == m.HEADER
-    assert parsed[1] == ["Admins, Ops", "", "AdminAccess", "ps-aaaa"]
-    assert parsed[3][0].startswith("'=HYPERLINK") and parsed[3][2] == 'Évil "quoted"'
-    assert all(row[1] == "" for row in parsed)
+    assert parsed[1] == ["Admins, Ops", "AdminAccess", "ps-aaaa"]
+    assert parsed[3][0].startswith("'=HYPERLINK") and parsed[3][1] == 'Évil "quoted"'
+    assert all(len(row) == 3 and all(row[1:]) for row in parsed)
 
 
 @node
@@ -107,19 +109,19 @@ def test_js_xlsx_export_opens_in_openpyxl_with_same_layout(tmp_path, with_header
     path = tmp_path / "js.xlsx"
     run_node(
         """const r=require(process.env.REPORT_JS);const fs=require('fs');
-        const h=process.argv[2]==='1'?['Groups','','PermissionSetName','PermissionSetId']:null;
+        const h=process.argv[2]==='1'?['Groups','PermissionSetName','PermissionSetId']:null;
         fs.writeFileSync(process.argv[3],r.buildXlsx(h,JSON.parse(process.argv[1])))""",
         json.dumps(ROWS), "1" if with_header else "0", str(path))
     ws = load_workbook(path).active
     offset = 1 if with_header else 0
     if with_header:
-        assert [c.value for c in ws[1]] == ["Groups", None, "PermissionSetName", "PermissionSetId"]
-        assert ws.freeze_panes == "A2" and ws.auto_filter.ref == f"A1:D{len(ROWS) + 1}"
-    assert ws.max_row == len(ROWS) + offset
+        assert [c.value for c in ws[1]] == ["Groups", "PermissionSetName", "PermissionSetId"]
+        assert ws.freeze_panes == "A2" and ws.auto_filter.ref == f"A1:C{len(ROWS) + 1}"
+    assert ws.max_row == len(ROWS) + offset and ws.max_column == 3
     assert ws.cell(1 + offset, 1).value == "Admins, Ops"
     assert ws.cell(3 + offset, 1).data_type == "s" and ws.cell(3 + offset, 1).value.startswith("=HYPERLINK")
-    assert ws.cell(3 + offset, 3).value == 'Évil "quoted"'
-    assert all(ws.cell(r, 2).value is None for r in range(1, ws.max_row + 1))
+    assert ws.cell(3 + offset, 2).value == 'Évil "quoted"'
+    assert ws.cell(1 + offset, 3).value == "ps-aaaa"
     assert ws.cell(2 + offset, 1).value is None
 
 
@@ -195,10 +197,10 @@ def test_js_theme_helpers_default_dark_and_whitelist_stored_value():
 def test_html_caps_column_a_with_fixed_layout_and_keeps_exported_values_unchanged():
     html = m.render_html(PS, SEP, True, "arn:test")
     assert re.search(r"table-layout:\s*fixed", html)
-    assert len(re.findall(r"<col class=", html)) == 4
+    assert len(re.findall(r"<col class=", html)) == 3
     data = extract_data(html)
     assert data["sep"] == SEP
-    assert data["rows"] == ROWS  # A stays the joined string, B blank, C name, D id
+    assert data["rows"] == ROWS  # A stays the joined string, B name, C id
 
 
 @node
@@ -277,7 +279,7 @@ def test_main_writes_date_account_layout_and_prints_paths(tmp_path, monkeypatch,
     assert [f.suffix for f in files] == [".html", ".xlsx"]
     assert all(re.fullmatch(STEM_RE, f.stem) for f in files) and files[0].stem == files[1].stem
     ws = load_workbook(folder / f"{files[0].stem}.xlsx").active
-    assert [c.value for c in ws[1]] == ["Admins, Ops", None, "AdminAccess", "ps-aaaa"]
+    assert [c.value for c in ws[1]] == ["Admins, Ops", "AdminAccess", "ps-aaaa"]
     data = extract_data(files[0].read_text(encoding="utf-8"))
     assert data["rows"] == ROWS and data["exportHeader"] is False
     err = capsys.readouterr().err

@@ -1,10 +1,10 @@
 # ps_group_map
 
-Correlates IAM Identity Center (SSO) permission sets with the groups assigned to them, across every account each permission set is provisioned to. Writes an Excel workbook and a self-contained HTML page with the same four columns:
+Correlates IAM Identity Center (SSO) permission sets with the groups assigned to them, across every account each permission set is provisioned to. Writes an Excel workbook and a self-contained HTML page with the same three columns:
 
-| A | B | C | D |
-|---|---|---|---|
-| Groups (comma-separated display names) | *(blank)* | Permission set name | Permission set ID (`ps-…`) |
+| A | B | C |
+|---|---|---|
+| Groups (comma-separated display names) | Permission set name | Permission set ID (`ps-…`) |
 
 One row per permission set. Groups are deduplicated across accounts and sorted. Permission sets with no group assignments get an empty column A (use `--assigned-only` to drop them). User (non-group) assignments are ignored: users assigned directly to a permission set are not listed, so column A can under-state who holds it.
 
@@ -18,7 +18,7 @@ A single offline file (inline CSS/JS, no CDN or network calls; a Content-Securit
 - **Sort**: click any column label to cycle ascending, descending, original order (numeric-aware, stable).
 - **Export**: `Export CSV` and `Export XLSX` save the *current* filtered and sorted view, built in the browser with no server or library. Exported CSV cells that start with `= + - @`, a tab or a carriage return get a leading `'` so spreadsheets do not run them as formulas.
 - **Theme**: dark by default on first load (the OS setting is ignored); the `Switch to light mode` button toggles it and the choice is remembered in `localStorage` (if the browser blocks storage, the toggle still works but does not persist).
-- Column B is shown as `(blank)`. Column labels stay visible even with `--no-header` (needed for sort/filter); that flag only drops the header row from the Excel file and from the page's CSV/XLSX exports.
+- Column labels stay visible even with `--no-header` (needed for sort/filter); that flag only drops the header row from the Excel file and from the page's CSV/XLSX exports.
 
 The page embeds the report data (group and permission set names), so treat it like the report itself.
 
