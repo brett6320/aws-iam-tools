@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Correlate IAM Identity Center permission sets with the groups assigned to them.
 
-Output: Excel (.xlsx) and HTML, same columns in each:
+Output: Excel (.xlsx) and a self-contained HTML page (filter, sort, CSV/XLSX export), same columns in each:
     A  Groups               comma-separated group display names
     B  (blank)
     C  PermissionSetName
@@ -12,13 +12,13 @@ Read-only: makes no changes, so there is no --execute flag.
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import logging
 import os
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterator
 
 import truststore
@@ -43,6 +43,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("ps_group_map")
 
+HERE = Path(__file__).resolve().parent
 HEADER = ["Groups", "", "PermissionSetName", "PermissionSetId"]
 
 
@@ -207,45 +208,32 @@ def write_xlsx(path: str, rows: list[PermissionSetRow], sep: str, header: bool) 
     log.info("Wrote %s", path)
 
 
+def _embed_json(obj) -> str:
+    """JSON safe to inline in a <script> block (no raw <, >, & or line separators)."""
+    text = json.dumps(obj, ensure_ascii=False)
+    for ch, esc in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        text = text.replace(ch, esc)
+    return text
+
+
+def render_html(rows: list[PermissionSetRow], sep: str, header: bool, instance_label: str) -> str:
+    """Self-contained page (inline CSS/JS, no network): filter, sort, export CSV/XLSX of the current view."""
+    template = (HERE / "report_template.html").read_text(encoding="utf-8")
+    script = (HERE / "report.js").read_text(encoding="utf-8")
+    data = {
+        "header": HEADER,
+        "rows": [r.row(sep) for r in rows],
+        "exportHeader": header,  # column labels stay visible for sort/filter; --no-header only drops them from exports
+        "meta": {"instance": instance_label, "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")},
+    }
+    # Data is substituted last so its content is never re-scanned for placeholders.
+    return template.replace("/*REPORT_JS*/", script, 1).replace("/*REPORT_DATA*/null", _embed_json(data), 1)
+
+
 def write_html(path: str, rows: list[PermissionSetRow], sep: str, header: bool, instance_label: str) -> None:
-    esc = html.escape
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    thead = "<thead><tr>" + "".join(f"<th>{esc(h)}</th>" for h in HEADER) + "</tr></thead>" if header else ""
-    body = "\n".join(
-        "<tr>" + "".join(f"<td>{esc(v)}</td>" for v in r.row(sep)) + "</tr>" for r in rows
-    )
-    doc = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Identity Center: Permission Sets &rarr; Groups</title>
-<style>
-  body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; }}
-  h1 {{ font-size: 1.3rem; margin-bottom: .2rem; }}
-  p.meta {{ color: #666; margin-top: 0; font-size: .85rem; }}
-  table {{ border-collapse: collapse; width: 100%; font-size: .9rem; }}
-  th, td {{ border: 1px solid #ccc; padding: .35rem .6rem; text-align: left; vertical-align: top; }}
-  th {{ background: #eee; position: sticky; top: 0; }}
-  tr:nth-child(even) td {{ background: #fafafa; }}
-  td:nth-child(2), th:nth-child(2) {{ width: 1.5rem; }}
-  td:nth-child(4) {{ font-family: ui-monospace, monospace; white-space: nowrap; }}
-</style>
-</head>
-<body>
-<h1>Identity Center: Permission Sets &rarr; Groups</h1>
-<p class="meta">{esc(instance_label)} &middot; {len(rows)} permission sets &middot; generated {generated}</p>
-<table>
-{thead}
-<tbody>
-{body}
-</tbody>
-</table>
-</body>
-</html>
-"""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(doc)
+        f.write(render_html(rows, sep, header, instance_label))
     log.info("Wrote %s", path)
 
 
