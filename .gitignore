@@ -1,10 +1,41 @@
+# Secrets and credentials
 .env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+
+# Python
 .venv/
+venv/
+env/
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Tool output and generated data
 *.csv
 *.xlsx
 ps_group_map*.html
+output/
+**/output/
+
+# role_policy_toggle run artifacts (logs, snapshots, inline policy backups)
 logs/
 role_snapshots/
 policy_backups/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

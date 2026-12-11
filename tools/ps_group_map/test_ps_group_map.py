@@ -46,8 +46,15 @@ def test_xlsx_formula_names_stay_text(tmp_path):
 
 
 @mock_aws
-def test_rows_and_outputs(tmp_path):
+def test_get_account_id_uses_caller_identity():
+    assert m.get_account_id(boto3.Session(region_name=REGION)) == "123456789012"
+
+
+@mock_aws
+def test_rows_and_outputs(tmp_path, monkeypatch):
     ps_admin = _seed()
+    # moto only reports provisioned accounts for its own account, so feed the seeded target accounts directly.
+    monkeypatch.setattr(m, "list_provisioned_accounts", lambda sso, iarn, arn: iter(["111111111111", "222222222222"] if arn == ps_admin else []))
     _, rows = m.build_rows(boto3.Session(region_name=REGION), None)
 
     assert [r.permission_set_name for r in rows] == ["AdministratorAccess", "Unused"]
@@ -55,7 +62,7 @@ def test_rows_and_outputs(tmp_path):
     assert admin.groups == ["Admins", "devs"]  # deduped across accounts, case-insensitive sort
     assert admin.permission_set_id == ps_admin.rsplit("/", 1)[-1]
     assert admin.permission_set_id.startswith("ps-")
-    assert admin.row(", ") == ["Admins, devs", "", "AdministratorAccess", admin.permission_set_id]
+    assert admin.row(", ") == ["Admins, devs", "AdministratorAccess", admin.permission_set_id]
     assert rows[1].groups == []
 
     x = tmp_path / "out.xlsx"
@@ -64,6 +71,7 @@ def test_rows_and_outputs(tmp_path):
     m.write_html(str(h), rows, ", ", True, "arn:test")
 
     ws = load_workbook(x).active
-    assert [c.value for c in ws[1]] == ["Groups", None, "PermissionSetName", "PermissionSetId"]
-    assert [c.value for c in ws[2]] == ["Admins, devs", None, "AdministratorAccess", admin.permission_set_id]
+    assert [c.value for c in ws[1]] == ["Groups", "PermissionSetName", "PermissionSetId"]
+    assert [c.value for c in ws[2]] == ["Admins, devs", "AdministratorAccess", admin.permission_set_id]
+    assert ws.max_column == 3
     assert "AdministratorAccess" in h.read_text()
