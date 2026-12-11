@@ -88,7 +88,61 @@ class TicketFilter(logging.Filter):
         return True
 
 
-def setup_logging(verbose: bool, quiet: bool, log_file: str | None, ticket: str | None = None) -> None:
+# ANSI colors for the console only; the audit file always stays plain text.
+ANSI_RESET = "\033[0m"
+LEVEL_COLORS = {
+    logging.CRITICAL: "\033[1;37;41m",  # bold white on red
+    logging.ERROR: "\033[1;31m",        # bold red
+    logging.WARNING: "\033[33m",        # yellow
+    logging.DEBUG: "\033[2m",           # dim
+}
+RECIPROCAL_COLOR = "\033[1;36m"         # bold cyan: the undo command is not a problem, but should stand out
+
+
+class ColorFormatter(logging.Formatter):
+    """Colors the whole line by level so errors stand out; [RECIPROCAL] lines get their own color."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        if isinstance(record.msg, str) and record.msg.startswith("[RECIPROCAL]"):
+            color = RECIPROCAL_COLOR
+        else:
+            color = LEVEL_COLORS.get(record.levelno)
+        return f"{color}{line}{ANSI_RESET}" if color else line
+
+
+def _enable_windows_ansi() -> bool:
+    """Turn on VT escape processing for the Windows console (Windows 10+). False if unavailable."""
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-12)  # STD_ERROR_HANDLE
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except Exception:
+        return False
+
+
+def use_color(mode: str, stream=None) -> bool:
+    """auto: color only on an interactive terminal, honouring NO_COLOR and TERM=dumb."""
+    stream = stream or sys.stderr
+    if mode == "never":
+        return False
+    if mode == "auto":
+        if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+            return False
+        if not (hasattr(stream, "isatty") and stream.isatty()):
+            return False
+    if sys.platform == "win32":
+        return _enable_windows_ansi() or mode == "always"
+    return True
+
+
+def setup_logging(verbose: bool, quiet: bool, log_file: str | None, ticket: str | None = None,
+                  color: bool = False) -> None:
     """Console honours -v/-q; the audit file always records INFO and above."""
     root = logging.getLogger()
     for h in list(root.handlers):
@@ -100,7 +154,12 @@ def setup_logging(verbose: bool, quiet: bool, log_file: str | None, ticket: str 
 
     console = logging.StreamHandler(sys.stderr)
     console.setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
-    console.setFormatter(fmt)
+    if color:
+        cfmt = ColorFormatter(LOG_FORMAT, DATE_FORMAT)
+        cfmt.converter = time.gmtime
+        console.setFormatter(cfmt)
+    else:
+        console.setFormatter(fmt)
     console.addFilter(TicketFilter(ticket))
     root.addHandler(console)
 
@@ -626,6 +685,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--json", action="store_true", help="Print results (incl. reciprocal commands) as JSON")
     common.add_argument("-v", "--verbose", action="store_true")
     common.add_argument("-q", "--quiet", action="store_true")
+    common.add_argument("--color", choices=("auto", "always", "never"), default=os.getenv("RPT_COLOR") or "auto",
+                        help="Color console output: errors red, warnings yellow, reciprocal commands cyan "
+                             "(default auto: only on a terminal, off if NO_COLOR is set). Log files are never colored.")
 
     parser = argparse.ArgumentParser(
         description="Temporarily remove policies from IAM roles, and restore them. Dry-run by default."
@@ -692,7 +754,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     if args.log_file is None:
         suffix = f"_{_safe(args.ticket)}" if args.ticket else ""
         args.log_file = str(Path(DEFAULT_LOG_DIR) / f"role_policy_toggle_{stamp}_{args.op}{suffix}.log")
-    setup_logging(args.verbose, args.quiet, args.log_file or None, args.ticket)
+    setup_logging(args.verbose, args.quiet, args.log_file or None, args.ticket, use_color(args.color))
     tag = "[EXECUTE]" if execute else "[DRY-RUN]"
     log.info("%s Run %s started (UTC); ticket=%s", tag, stamp, args.ticket or "none")
     log.info("%s Invoked: %s", tag, shlex.join([prog, *(argv if argv is not None else sys.argv[1:])]))

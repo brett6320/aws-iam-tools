@@ -353,3 +353,49 @@ def test_dry_run_remove_reciprocal_has_snapshot_placeholder(capsys):
     _, out = _run(capsys, "remove", "--role", "app", "--policy", "AppAccess")
     assert m.DRY_RUN_SNAPSHOT_PLACEHOLDER in out["roles"][0]["reciprocal"]
     assert "--from-snapshot" in out["roles"][0]["reciprocal"]
+
+
+# --------------------------------------------------------------------------- console colors
+
+
+def _record(level, msg):
+    return logging.LogRecord("role_policy_toggle", level, __file__, 1, msg, None, None)
+
+
+def test_color_formatter_by_level():
+    f = m.ColorFormatter("%(levelname)s %(message)s")
+    assert f.format(_record(logging.ERROR, "FAILED x")) == "\033[1;31mERROR FAILED x\033[0m"
+    assert f.format(_record(logging.WARNING, "SKIP y")).startswith("\033[33m")
+    assert f.format(_record(logging.WARNING, "[RECIPROCAL] undo")).startswith(m.RECIPROCAL_COLOR)
+    assert f.format(_record(logging.INFO, "ok")) == "INFO ok"  # INFO stays plain
+
+
+def test_use_color_modes(monkeypatch):
+    class Tty:
+        def isatty(self):
+            return True
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TERM", raising=False)
+    assert m.use_color("never", Tty()) is False
+    assert m.use_color("auto", Tty()) is True
+    assert m.use_color("auto", object()) is False  # not a terminal (pipe/file)
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert m.use_color("auto", Tty()) is False
+    assert m.use_color("always", object()) is True
+
+
+@mock_aws
+def test_color_always_colors_console_not_log_file(capsys, tmp_path):
+    _seed()
+    m.main(["remove", "--role", "app", "--policy", "NotAttached", "--color", "always"], prog="x")
+    err = capsys.readouterr().err
+    assert "\033[33m" in err  # the SKIP warning is yellow on the console
+    assert "\033[" not in _logs(tmp_path)
+
+
+@mock_aws
+def test_color_never_is_plain(capsys):
+    _seed()
+    m.main(["remove", "--role", "app", "--policy", "NotAttached", "--color", "never"], prog="x")
+    assert "\033[" not in capsys.readouterr().err
