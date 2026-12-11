@@ -5,3 +5,6 @@ __pycache__/
 *.csv
 *.xlsx
 ps_group_map*.html
+logs/
+role_snapshots/
+policy_backups/
