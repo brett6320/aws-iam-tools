@@ -99,6 +99,7 @@ def test_remove_then_reciprocal_restore_roundtrip(capsys, tmp_path):
     assert recip[-1] == "--execute"
     assert ["--region", "us-east-1"] == recip[recip.index("--region"):recip.index("--region") + 2]
     assert ["--policy", arn] == recip[recip.index("--policy"):recip.index("--policy") + 2]
+    assert recip[recip.index("--from-snapshot") + 1] == r["snapshot_file"]
 
     # Run exactly the logged reciprocal command
     rc, out2 = _run(capsys, *recip[1:])
@@ -281,3 +282,74 @@ def test_no_ticket_is_fine(capsys, tmp_path):
 def test_ticket_rejects_unsafe(bad):
     with pytest.raises(SystemExit):
         m.main(["remove", "--role", "app", "--policy", "x", "--ticket", bad], prog="x")
+
+
+# --------------------------------------------------------------------------- restore provenance
+
+
+def _remove_app_access(capsys, iam, arn):
+    rc, out = _run(capsys, "remove", "--role", "app", "--policy", arn, "--execute")
+    assert rc == 0 and _attached(iam) == []
+    return out["roles"][0]["snapshot_file"]
+
+
+@mock_aws
+def test_restore_managed_without_snapshot_is_refused(capsys, tmp_path):
+    iam, arn = _seed()
+    iam.detach_role_policy(RoleName="app", PolicyArn=arn)  # removed outside the tool: no record
+    rc, out = _run(capsys, "restore", "--role", "app", "--policy", arn, "--execute")
+    assert rc == 1
+    assert _attached(iam) == []
+    assert out["roles"][0]["failures"] == 1
+    assert "REFUSED" in _logs(tmp_path)
+
+
+@mock_aws
+def test_restore_managed_force_attaches_unverified(capsys, tmp_path):
+    iam, arn = _seed()
+    iam.detach_role_policy(RoleName="app", PolicyArn=arn)
+    rc, _ = _run(capsys, "restore", "--role", "app", "--policy", arn, "--force", "--execute")
+    assert rc == 0
+    assert _attached(iam) == [arn]
+    assert "[UNVERIFIED]" in _logs(tmp_path)
+
+
+@mock_aws
+def test_restore_refuses_policy_not_in_removal_snapshot(capsys):
+    iam, arn = _seed()
+    other = iam.create_policy(PolicyName="Other", PolicyDocument=json.dumps(INLINE_DOC))["Policy"]["Arn"]
+    snap = _remove_app_access(capsys, iam, arn)
+    rc, out = _run(capsys, "restore", "--role", "app", "--policy", other, "--policy", arn,
+                   "--from-snapshot", snap, "--execute")
+    assert rc == 1
+    assert _attached(iam) == [arn]  # the removed one came back; the never-attached one did not
+    assert out["roles"][0]["managed_policies"] == [arn]
+
+
+@mock_aws
+def test_restore_rejects_non_remove_snapshot(capsys):
+    iam, arn = _seed()
+    snap = _remove_app_access(capsys, iam, arn)
+    _, out = _run(capsys, "restore", "--role", "app", "--policy", arn, "--from-snapshot", snap, "--execute")
+    restore_snap = out["roles"][0]["snapshot_file"]
+    assert restore_snap.endswith("__restore.json")
+    iam.detach_role_policy(RoleName="app", PolicyArn=arn)
+    with pytest.raises(SystemExit):
+        m.main(["restore", "--role", "app", "--policy", arn, "--from-snapshot", restore_snap], prog="x")
+
+
+@mock_aws
+def test_restore_rejects_snapshot_for_other_role(capsys):
+    iam, arn = _seed()
+    iam.create_role(RoleName="other", AssumeRolePolicyDocument=TRUST)
+    snap = _remove_app_access(capsys, iam, arn)
+    with pytest.raises(SystemExit):
+        m.main(["restore", "--role", "other", "--policy", arn, "--from-snapshot", snap], prog="x")
+
+
+@mock_aws
+def test_dry_run_remove_reciprocal_has_snapshot_placeholder(capsys):
+    _seed()
+    _, out = _run(capsys, "remove", "--role", "app", "--policy", "AppAccess")
+    assert m.DRY_RUN_SNAPSHOT_PLACEHOLDER in out["roles"][0]["reciprocal"]
+    assert "--from-snapshot" in out["roles"][0]["reciprocal"]
