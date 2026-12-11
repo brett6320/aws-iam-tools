@@ -30,6 +30,7 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
   - with no `--from-snapshot` at all, the restore is refused unless you pass `--force`; a forced attach is logged as `[UNVERIFIED]`
 
   Inline policies were already restricted this way: they restore only from backup files that `remove` wrote. The reciprocal `restore` command includes `--from-snapshot` automatically.
+- **Color-coded console:** errors (`FAILED`, `REFUSED`, interrupted runs) are bold red and warnings (`SKIP`, `[UNVERIFIED]`) are yellow. `[RECIPROCAL]` undo commands are cyan so they're easy to find. Color is on only when stderr is a terminal and turns off when `NO_COLOR` is set. Use `--color always|never` to override. Log files are always plain text.
 - **Self-lockout guard:** if the caller's assumed role is one of the `--role` targets, `--execute` refuses unless you pass `--allow-self`.
 - **Dry-run by default.** Pass `--execute` or `--apply` to make changes.
 
@@ -80,6 +81,7 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
 | `--ticket ID` | both | Optional ticket/change number, recorded in logs, file names, snapshots, backups, JSON and the reciprocal command |
 | `--allow-self` | both | Allow changing the role the caller is currently using |
 | `--json` | both | Print the results, including reciprocal commands, as JSON on stdout |
+| `--color MODE` | both | `auto` (default; terminal only, off if `NO_COLOR` is set), `always`, or `never`. Log files are never colored. |
 | `-v` / `--verbose` | both | Debug logging |
 | `-q` / `--quiet` | both | Console shows warnings and errors only (the audit file still gets INFO) |
 
@@ -112,6 +114,7 @@ pip install -r requirements.txt
 | `AWS_REGION` | `us-east-1` | Session region |
 | `RPT_LOG_FILE` | per-run file under `logs/` | Audit log path |
 | `RPT_BACKUP_DIR` | `policy_backups` | Inline policy backup directory |
+| `RPT_COLOR` | `auto` | Console color mode |
 | `RPT_SNAPSHOT_DIR` | `role_snapshots` | Pre-change role snapshot directory |
 
 ## Platform Notes
