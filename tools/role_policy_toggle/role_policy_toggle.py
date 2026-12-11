@@ -50,6 +50,7 @@ BACKUP_FORMAT = "role_policy_toggle/inline-v1"
 SNAPSHOT_FORMAT = "role_policy_toggle/role-snapshot-v1"
 DEFAULT_SNAPSHOT_DIR = "role_snapshots"
 DRY_RUN_BACKUP_PLACEHOLDER = "<backup-path-logged-by-execute-run>"
+DRY_RUN_SNAPSHOT_PLACEHOLDER = "<snapshot-path-logged-by-execute-run>"
 
 log = logging.getLogger("role_policy_toggle")
 
@@ -205,6 +206,20 @@ def write_backup(path: Path, account: str, role: str, policy_name: str, document
     with open(path, "x", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
+
+
+def read_snapshot(path: str) -> dict:
+    """Load a pre-remove role snapshot, used as proof of what was attached before removal."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if data.get("format") != SNAPSHOT_FORMAT or not data.get("role"):
+        raise ValueError(f"{path} is not a role_policy_toggle role snapshot")
+    if data.get("taken_before") != "remove":
+        raise ValueError(f"{path} was taken before a {data.get('taken_before')!r}, not a 'remove'; "
+                         "only pre-remove snapshots prove a policy was removed")
+    if not isinstance(data.get("attached_managed_policies"), list):
+        raise ValueError(f"{path} has no attached_managed_policies list")
+    return data
 
 
 def read_backup(path: str) -> dict:
@@ -434,10 +449,31 @@ def restore_to_role(
     account: str,
     stamp: str,
     snapshot_dir: str,
+    removal_snapshot: tuple[str, dict] | None = None,
+    force: bool = False,
 ) -> RoleResult:
+    """Re-attach managed policies and re-create inline policies.
+
+    Managed policies are only attached if a pre-remove snapshot of this role (same account)
+    shows them attached, i.e. this tool removed them. Without a snapshot, --force is required.
+    Inline policies already require a backup written by 'remove'.
+    """
     tag = "[EXECUTE]" if execute else "[DRY-RUN]"
     role = res.role
     n_items = len(managed_arns) + len(backups)
+
+    # Provenance: which managed ARNs were attached before the removal?
+    previously_attached: set[str] | None = None
+    if removal_snapshot is not None:
+        snap_path, snap = removal_snapshot
+        if snap.get("account") and account and snap["account"] != account:
+            log.error("%s FAILED snapshot %s is from account %s, current account is %s; refusing managed restores",
+                      tag, snap_path, snap["account"], account)
+            previously_attached = set()  # fail closed: nothing is verified
+        else:
+            previously_attached = {p["PolicyArn"] for p in snap["attached_managed_policies"]}
+            log.info("%s Verifying managed restores for role %s against removal snapshot %s (taken %s)",
+                     tag, role, snap_path, snap.get("taken_at"))
 
     try:
         attached = attached_managed(iam, role) if managed_arns else {}
@@ -453,6 +489,19 @@ def restore_to_role(
         if arn in attached:
             log.warning("%s SKIP role=%s managed policy %s is already attached", tag, role, arn)
             res.skipped += 1
+            continue
+        if previously_attached is None:
+            if not force:
+                log.error("%s REFUSED role=%s managed policy %s: no --from-snapshot to prove it was removed "
+                          "(pass the snapshot from the remove run, or --force to attach unverified)", tag, role, arn)
+                res.failures += 1
+                continue
+            log.warning("%s [UNVERIFIED] --force: attaching %s to role %s with no record that it was removed",
+                        tag, arn, role)
+        elif arn not in previously_attached:
+            log.error("%s REFUSED role=%s managed policy %s was not attached before the removal "
+                      "(per snapshot); restore only puts back what was removed", tag, role, arn)
+            res.failures += 1
             continue
         if not execute:
             log.info("%s Would attach managed policy %s to role %s", tag, arn, role)
@@ -530,6 +579,8 @@ def reciprocal_command(prog: str, op: str, res: RoleResult, profile: str | None,
     for arn in res.managed_arns:
         cmd += ["--policy", arn]
     if op == "remove":
+        if res.managed_arns:  # restore needs the pre-remove snapshot to verify managed policies
+            cmd += ["--from-snapshot", res.snapshot_file or DRY_RUN_SNAPSHOT_PLACEHOLDER]
         for path in res.backup_files:
             cmd += ["--inline-backup", path]
     else:
@@ -588,6 +639,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"Where inline policy backups are written (default {DEFAULT_BACKUP_DIR})")
 
     rs = sub.add_parser("restore", parents=[common], help="Re-attach managed / re-create inline policies")
+    rs.add_argument("--from-snapshot", action="append", default=[], metavar="FILE",
+                    help="Pre-remove role snapshot written by 'remove --execute' (one per role). Managed policies "
+                         "are only restored if this snapshot shows them attached before the removal.")
+    rs.add_argument("--force", action="store_true",
+                    help="Attach managed policies without a --from-snapshot (logged as UNVERIFIED)")
     rs.add_argument("--inline-backup", action="append", default=[], metavar="FILE",
                     help="Backup file written by 'remove --inline'. Repeatable.")
     return parser
@@ -612,6 +668,18 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
         bad = [p for p in args.policy if not p.startswith("arn:")]
         if bad:
             parser.error(f"restore needs full policy ARNs, got: {', '.join(bad)}")
+    removal_snapshots: dict[str, tuple[str, dict]] = {}
+    if args.op == "restore":
+        for sp in args.from_snapshot:
+            try:
+                data = read_snapshot(sp)
+            except (OSError, ValueError) as e:
+                parser.error(f"--from-snapshot {sp}: {e}")
+            if data["role"] not in args.role:
+                parser.error(f"--from-snapshot {sp} is for role {data['role']!r}, which is not a --role target")
+            if data["role"] in removal_snapshots:
+                parser.error(f"more than one --from-snapshot for role {data['role']!r}")
+            removal_snapshots[data["role"]] = (os.path.abspath(sp), data)
 
     if execute and args.log_file == "":
         parser.error("--execute requires an audit log; do not pass --log-file ''")
@@ -669,7 +737,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
                                  args.snapshot_dir)
             else:
                 restore_to_role(iam, res, args.policy, args.inline_backup, execute, account, stamp,
-                                args.snapshot_dir)
+                                args.snapshot_dir, removal_snapshots.get(role), args.force)
     except BaseException as e:  # incl. KeyboardInterrupt: still emit reciprocals for what was done
         interrupted = True
         log.error("%s Run interrupted: %s — changes made so far are listed below", tag, err_msg(e))

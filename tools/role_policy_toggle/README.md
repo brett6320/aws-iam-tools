@@ -24,6 +24,12 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
   - carried into the reciprocal command
 
   IDs can be up to 64 characters: letters, digits and `. _ : # / -`.
+- **Restore only puts back what was removed:** `restore` attaches a managed policy only when the pre-`remove` snapshot of that role (`--from-snapshot`, written by `remove --execute`) shows it was attached before the removal. Otherwise:
+  - an ARN missing from the snapshot is refused, and logged as `REFUSED`
+  - a snapshot from a different account, or one taken before a `restore` rather than a `remove`, is rejected
+  - with no `--from-snapshot` at all, the restore is refused unless you pass `--force`; a forced attach is logged as `[UNVERIFIED]`
+
+  Inline policies were already restricted this way: they restore only from backup files that `remove` wrote. The reciprocal `restore` command includes `--from-snapshot` automatically.
 - **Self-lockout guard:** if the caller's assumed role is one of the `--role` targets, `--execute` refuses unless you pass `--allow-self`.
 - **Dry-run by default.** Pass `--execute` or `--apply` to make changes.
 
@@ -40,11 +46,13 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
 # ... [RECIPROCAL] To undo this remove on role app-role, run:
 #     ./role_policy_toggle.py restore --profile prod --role app-role \
 #       --policy arn:aws:iam::aws:policy/AmazonS3FullAccess \
+#       --from-snapshot /abs/path/role_snapshots/app-role__20261210T150000.123Z__remove.json \
 #       --inline-backup /abs/path/policy_backups/app-role__extra-perms__20261210T150000.123Z.json --execute
 
 # Put it back (paste the reciprocal command)
 ./role_policy_toggle.py restore --profile prod --role app-role \
     --policy arn:aws:iam::aws:policy/AmazonS3FullAccess \
+    --from-snapshot /abs/path/role_snapshots/app-role__20261210T150000.123Z__remove.json \
     --inline-backup /abs/path/policy_backups/app-role__extra-perms__20261210T150000.123Z.json --execute
 # ... [RECIPROCAL] To undo this restore on role app-role, run:
 #     ./role_policy_toggle.py remove --profile prod --role app-role --policy arn:... --inline extra-perms --execute
@@ -61,6 +69,8 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
 | `--policy ARN_OR_NAME` | both | Managed policy. `remove` takes an ARN or the name of an attached policy; `restore` takes ARNs only. Repeatable. |
 | `--inline NAME` | remove | Inline policy to back up and delete. Repeatable. |
 | `--backup-dir DIR` | remove | Where inline backups go (default `policy_backups`) |
+| `--from-snapshot FILE` | restore | Pre-remove role snapshot, one per role. Managed policies are restored only if it shows them attached before the removal. |
+| `--force` | restore | Attach managed policies without `--from-snapshot`; logged as `[UNVERIFIED]` |
 | `--inline-backup FILE` | restore | Backup file from `remove --inline`. Repeatable. |
 | `--execute` / `--apply` | both | Apply changes (default: dry-run) |
 | `--profile NAME` | both | AWS profile (overrides `AWS_PROFILE`); carried into the reciprocal command |
