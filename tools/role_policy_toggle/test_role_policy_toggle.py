@@ -250,3 +250,34 @@ def test_reciprocal_quotes_profile_region():
     cmd = m.reciprocal_command("./rpt.py", "remove", res, "my profile", "us-gov-west-1")
     assert cmd == ["./rpt.py", "restore", "--profile", "my profile", "--region", "us-gov-west-1", "--role", "app",
                    "--policy", "arn:aws:iam::1:policy/P", "--inline-backup", "/dir with space/f.json", "--execute"]
+
+
+@mock_aws
+def test_ticket_recorded_everywhere(capsys, tmp_path):
+    iam, arn = _seed()
+    rc, out = _run(capsys, "remove", "--role", "app", "--policy", arn, "--inline", "extra",
+                   "--ticket", "CHG-1234", "--execute")
+    assert rc == 0 and out["ticket"] == "CHG-1234"
+    r = out["roles"][0]
+    assert json.load(open(r["snapshot_file"]))["ticket"] == "CHG-1234"
+    assert json.load(open(r["backup_files"][0]))["ticket"] == "CHG-1234"
+    recip = shlex.split(r["reciprocal"])
+    assert ["--ticket", "CHG-1234"] == recip[recip.index("--ticket"):recip.index("--ticket") + 2]
+    logs = glob.glob(str(tmp_path / "logs" / "role_policy_toggle_*Z_remove_CHG-1234.log"))
+    assert len(logs) == 1
+    assert all("[ticket=CHG-1234]" in line for line in open(logs[0]).read().splitlines() if re.match(r"\d{4}-", line))
+
+
+@mock_aws
+def test_no_ticket_is_fine(capsys, tmp_path):
+    _seed()
+    rc, out = _run(capsys, "remove", "--role", "app", "--policy", "AppAccess")
+    assert rc == 0 and out["ticket"] is None
+    assert "--ticket" not in out["roles"][0]["reciprocal"]
+    assert "[ticket=" not in _logs(tmp_path)
+
+
+@pytest.mark.parametrize("bad", ["has space", "line\nbreak", "trailing\n", "-flag", "x" * 65, ""])
+def test_ticket_rejects_unsafe(bad):
+    with pytest.raises(SystemExit):
+        m.main(["remove", "--role", "app", "--policy", "x", "--ticket", bad], prog="x")

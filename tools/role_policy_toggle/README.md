@@ -17,6 +17,13 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
   - Each run gets one stamp, like `20261210T150405.123Z`. It appears in that run's log, snapshot and backup file names, and in the `run` field of the `--json` output, so all files from one run can be matched up.
   - Snapshot and backup files also record `taken_at` / `saved_at` inside.
 - **Inline policies:** IAM keeps no copy of a deleted inline policy, so `remove --inline` first writes the policy document to a JSON backup file, `policy_backups/<role>__<policy>__<stamp>.json`. It deletes the policy only after the backup is written; if the backup fails, the policy stays. `restore --inline-backup` re-creates the policy from that file.
+- **Ticket (optional):** `--ticket CHG-1234` ties the run to a change or incident ticket. The ticket is:
+  - tagged on every log line (`role_policy_toggle [ticket=CHG-1234] — …`)
+  - added to the log file name (`…_<op>_CHG-1234.log`)
+  - stored in snapshots and backups, and in the `--json` output
+  - carried into the reciprocal command
+
+  IDs can be up to 64 characters: letters, digits and `. _ : # / -`.
 - **Self-lockout guard:** if the caller's assumed role is one of the `--role` targets, `--execute` refuses unless you pass `--allow-self`.
 - **Dry-run by default.** Pass `--execute` or `--apply` to make changes.
 
@@ -28,7 +35,7 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
     --policy AmazonS3FullAccess --inline extra-perms
 
 # Remove for real
-./role_policy_toggle.py remove --profile prod --role app-role \
+./role_policy_toggle.py remove --profile prod --role app-role --ticket CHG-1234 \
     --policy arn:aws:iam::aws:policy/AmazonS3FullAccess --inline extra-perms --execute
 # ... [RECIPROCAL] To undo this remove on role app-role, run:
 #     ./role_policy_toggle.py restore --profile prod --role app-role \
@@ -60,6 +67,7 @@ Temporarily removes IAM policies from roles and puts them back later. `remove` d
 | `--region REGION` | both | Session region (IAM is global; this only matters for the partition) |
 | `--log-file PATH` | both | Audit log (default: a new file per run, `logs/role_policy_toggle_<stamp>_<op>.log`). An explicit path is appended to. `''` disables logging, which is allowed only on dry-runs. |
 | `--snapshot-dir DIR` | both | Where pre-change role snapshots go (default `role_snapshots`) |
+| `--ticket ID` | both | Optional ticket/change number, recorded in logs, file names, snapshots, backups, JSON and the reciprocal command |
 | `--allow-self` | both | Allow changing the role the caller is currently using |
 | `--json` | both | Print the results, including reciprocal commands, as JSON on stdout |
 | `-v` / `--verbose` | both | Debug logging |

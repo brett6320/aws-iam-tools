@@ -40,7 +40,9 @@ from botocore.exceptions import BotoCoreError, ClientError  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 # All timestamps are UTC (ISO 8601, millisecond precision, "Z" suffix).
-LOG_FORMAT = "%(asctime)s.%(msecs)03dZ %(levelname)-8s %(name)s — %(message)s"
+LOG_FORMAT = "%(asctime)s.%(msecs)03dZ %(levelname)-8s %(name)s%(ticket_tag)s — %(message)s"
+# Ticket IDs land in log lines and file names: keep them to a safe, single-line character set.
+TICKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/-]{0,63}")
 DATE_FORMAT = "%Y-%m-%dT%H:%M:%S"
 DEFAULT_LOG_DIR = "logs"
 DEFAULT_BACKUP_DIR = "policy_backups"
@@ -60,6 +62,7 @@ class RoleResult:
     managed_arns: list[str] = field(default_factory=list)  # changed (or would change) successfully
     inline_names: list[str] = field(default_factory=list)  # remove: deleted inline policy names
     backup_files: list[str] = field(default_factory=list)  # remove: backups written; restore: backups applied
+    ticket: str | None = None  # optional change/incident ticket for this activity
     snapshot_file: str | None = None  # full pre-change state of the role (execute only)
     failures: int = 0
     skipped: int = 0
@@ -72,7 +75,19 @@ class RoleResult:
 # --------------------------------------------------------------------------- setup
 
 
-def setup_logging(verbose: bool, quiet: bool, log_file: str | None) -> None:
+class TicketFilter(logging.Filter):
+    """Adds ' [ticket=X]' (or '') to every record so each log line carries the ticket."""
+
+    def __init__(self, ticket: str | None):
+        super().__init__()
+        self.tag = f" [ticket={ticket}]" if ticket else ""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.ticket_tag = self.tag
+        return True
+
+
+def setup_logging(verbose: bool, quiet: bool, log_file: str | None, ticket: str | None = None) -> None:
     """Console honours -v/-q; the audit file always records INFO and above."""
     root = logging.getLogger()
     for h in list(root.handlers):
@@ -85,6 +100,7 @@ def setup_logging(verbose: bool, quiet: bool, log_file: str | None) -> None:
     console = logging.StreamHandler(sys.stderr)
     console.setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
     console.setFormatter(fmt)
+    console.addFilter(TicketFilter(ticket))
     root.addHandler(console)
 
     if log_file:
@@ -92,6 +108,7 @@ def setup_logging(verbose: bool, quiet: bool, log_file: str | None) -> None:
         fh = logging.FileHandler(log_file, encoding="utf-8")
         fh.setLevel(logging.DEBUG if verbose else logging.INFO)
         fh.setFormatter(fmt)
+        fh.addFilter(TicketFilter(ticket))
         root.addHandler(fh)
 
     # boto internals are noisy at DEBUG and add nothing to the audit trail
@@ -172,7 +189,8 @@ def backup_path(backup_dir: str, role: str, policy_name: str, stamp: str) -> Pat
     return Path(backup_dir).resolve() / f"{_safe(role)}__{_safe(policy_name)}__{stamp}.json"
 
 
-def write_backup(path: Path, account: str, role: str, policy_name: str, document: dict | str) -> None:
+def write_backup(path: Path, account: str, role: str, policy_name: str, document: dict | str,
+                 ticket: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "format": BACKUP_FORMAT,
@@ -180,6 +198,7 @@ def write_backup(path: Path, account: str, role: str, policy_name: str, document
         "role": role,
         "policy_name": policy_name,
         "saved_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "ticket": ticket,
         "document": document,
     }
     # "x": never overwrite an existing backup
@@ -198,7 +217,8 @@ def read_backup(path: str) -> dict:
     return data
 
 
-def snapshot_role(iam, role: str, account: str, snapshot_dir: str, stamp: str, op: str) -> Path:
+def snapshot_role(iam, role: str, account: str, snapshot_dir: str, stamp: str, op: str,
+                  ticket: str | None = None) -> Path:
     """Write the role's full pre-change state to disk and return the path.
 
     Includes role metadata (trust policy, permissions boundary, tags, ...), attached managed
@@ -258,6 +278,7 @@ def snapshot_role(iam, role: str, account: str, snapshot_dir: str, stamp: str, o
         "role": role,
         "taken_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "taken_before": op,
+        "ticket": ticket,
         "role_info": role_info,
         "permissions_boundary": boundary,
         "attached_managed_policies": attached,
@@ -298,7 +319,7 @@ def take_snapshot_or_fail(iam, res: RoleResult, account: str, snapshot_dir: str,
         log.info("[DRY-RUN] Would snapshot role %s (metadata, managed + inline policies) to %s", res.role, path)
         return True
     try:
-        res.snapshot_file = str(snapshot_role(iam, res.role, account, snapshot_dir, stamp, op))
+        res.snapshot_file = str(snapshot_role(iam, res.role, account, snapshot_dir, stamp, op, res.ticket))
         return True
     except (*AWS_ERRORS, OSError) as e:
         msg = err_msg(e)
@@ -381,7 +402,7 @@ def remove_from_role(
             continue
         try:
             doc = iam.get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"]
-            write_backup(path, account, role, name, doc)
+            write_backup(path, account, role, name, doc, res.ticket)
         except (*AWS_ERRORS, OSError) as e:
             msg = err_msg(e)
             # fail closed: no backup, no delete
@@ -514,6 +535,8 @@ def reciprocal_command(prog: str, op: str, res: RoleResult, profile: str | None,
     else:
         for name in res.inline_names:
             cmd += ["--inline", name]
+    if res.ticket:
+        cmd += ["--ticket", res.ticket]
     return cmd + ["--execute"]
 
 
@@ -542,6 +565,9 @@ def build_parser() -> argparse.ArgumentParser:
                              f"{DEFAULT_LOG_DIR}/role_policy_toggle_<UTC stamp>_<op>.log; '' to disable)")
     common.add_argument("--snapshot-dir", default=os.getenv("RPT_SNAPSHOT_DIR") or DEFAULT_SNAPSHOT_DIR,
                         help=f"Where full pre-change role snapshots are written (default {DEFAULT_SNAPSHOT_DIR})")
+    common.add_argument("--ticket", default=None, metavar="ID",
+                        help="Optional ticket/change number for this activity; recorded in every log line, "
+                             "the log file name, snapshots, backups, JSON output and the reciprocal command")
     common.add_argument("--allow-self", action="store_true",
                         help="Allow changing the role the caller is currently using (can lock you out)")
     common.add_argument("--execute", action="store_true", help="Apply changes (default: dry-run)")
@@ -590,13 +616,17 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     if execute and args.log_file == "":
         parser.error("--execute requires an audit log; do not pass --log-file ''")
 
+    if args.ticket is not None and not TICKET_RE.fullmatch(args.ticket):
+        parser.error("--ticket must be 1-64 chars: letters, digits and . _ : # / - (starting with a letter/digit)")
+
     # One UTC run stamp shared by this run's log file, snapshots and backups, so they correlate.
     stamp = run_stamp()
     if args.log_file is None:
-        args.log_file = str(Path(DEFAULT_LOG_DIR) / f"role_policy_toggle_{stamp}_{args.op}.log")
-    setup_logging(args.verbose, args.quiet, args.log_file or None)
+        suffix = f"_{_safe(args.ticket)}" if args.ticket else ""
+        args.log_file = str(Path(DEFAULT_LOG_DIR) / f"role_policy_toggle_{stamp}_{args.op}{suffix}.log")
+    setup_logging(args.verbose, args.quiet, args.log_file or None, args.ticket)
     tag = "[EXECUTE]" if execute else "[DRY-RUN]"
-    log.info("%s Run %s started (UTC)", tag, stamp)
+    log.info("%s Run %s started (UTC); ticket=%s", tag, stamp, args.ticket or "none")
     log.info("%s Invoked: %s", tag, shlex.join([prog, *(argv if argv is not None else sys.argv[1:])]))
     if not execute:
         log.info("Dry-run mode. Pass --execute or --apply to apply changes.")
@@ -632,7 +662,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
     interrupted = False
     try:
         for role in dict.fromkeys(args.role):
-            res = RoleResult(role)
+            res = RoleResult(role, ticket=args.ticket)
             results.append(res)  # before any change, so partial progress still gets a reciprocal
             if args.op == "remove":
                 remove_from_role(iam, res, args.policy, args.inline, execute, args.backup_dir, account, stamp,
@@ -675,6 +705,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> int:
         json.dump(
             {
                 "run": stamp,
+                "ticket": args.ticket,
                 "op": args.op,
                 "interrupted": interrupted,
                 "execute": execute,
