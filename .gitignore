@@ -29,6 +29,11 @@ ps_group_map*.html
 output/
 **/output/
 
+# role_policy_toggle run artifacts (logs, snapshots, inline policy backups)
+logs/
+role_snapshots/
+policy_backups/
+
 # Editors and OS
 .idea/
 .vscode/
